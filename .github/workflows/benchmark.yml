@@ -20,22 +20,33 @@ permissions:
 
 jobs:
   native-scale:
-    runs-on: warbler-linux
+    runs-on: warbler-linux-vm
+    container:
+      image: ubuntu:24.04
+      # The Actions Node runtime links into the disposable guest's store.
+      volumes:
+        - /nix/store:/nix/store:ro
+      # Loop mounts and nested QEMU use devices inside this single-job VM.
+      options: --privileged
+    defaults:
+      run:
+        shell: bash
     timeout-minutes: 180
     steps:
       - name: Install VM build tools
         timeout-minutes: 5
         run: |
-          sudo apt-get -o Acquire::Retries=3 update
-          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates curl git python3 gh jq build-essential pkg-config libssl-dev
+          apt-get -o Acquire::Retries=3 update
+          apt-get -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates curl git python3 gh jq build-essential pkg-config libssl-dev xz-utils unzip zstd
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
       - name: Install kernel and VM tools
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          apt-get update
+          apt-get install -y --no-install-recommends \
             qemu-system-x86 busybox-static btrfs-progs e2fsprogs cpio zstd time acl linux-image-generic
       - name: Run native benchmark and full verification
         env:
@@ -48,11 +59,9 @@ jobs:
           kernel_image="$(find /boot -maxdepth 1 -name 'vmlinuz-*-generic' -printf '%f\n' | sort -V | tail -n 1)"
           test -n "$kernel_image"
           kernel_version="${kernel_image#vmlinuz-}"
-          sudo install -m 0644 "/boot/$kernel_image" "$RUNNER_TEMP/benchmark-kernel"
-          # Grant this runner access only when its host exposes KVM. The result
-          # records the selected accelerator, including an explicit TCG fallback.
+          install -m 0644 "/boot/$kernel_image" "$RUNNER_TEMP/benchmark-kernel"
+          # Both measurements must use the same accelerator.
           if test -e /dev/kvm; then
-            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
             bench_accel=kvm
           else
             bench_accel=tcg
@@ -78,11 +87,6 @@ jobs:
             # other checkout's mtimes are older. Retain dependencies, but force
             # the actual project and driver to rebuild from the current tree.
             cargo clean --release --package dedupit
-          fi
-          # Access can change after a VM exits. Regrant it before the next VM,
-          # and explicitly require the same accelerator for a paired comparison.
-          if test "$bench_accel" = kvm; then
-            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           fi
           python3 tools/profile_btrfs_qemu.py \
             --kernel "$RUNNER_TEMP/benchmark-kernel" \
