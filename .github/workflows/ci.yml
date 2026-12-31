@@ -44,6 +44,9 @@ jobs:
           mount -o loop,compress=zstd "$RUNNER_TEMP/dedupit-all-features.img" "$RUNNER_TEMP/dedupit-all-features"
           trap 'umount "$RUNNER_TEMP/dedupit-all-features"' EXIT
           chown "$(id -u):$(id -g)" "$RUNNER_TEMP/dedupit-all-features"
+          # Discovery observes the whole subvolume. Serialize filesystem changes
+          # as in the nested QEMU suite so tests cannot alter each other's cursors.
+          export RUST_TEST_THREADS=1
           TMPDIR="$RUNNER_TEMP/dedupit-all-features" cargo test --locked --all-targets --all-features
       - name: Test QEMU result validation
         run: python3 -m unittest discover -s tools -p 'test_*.py'
@@ -141,4 +144,7 @@ jobs:
           mount -o loop,compress=zstd "$RUNNER_TEMP/dedupit.img" "$RUNNER_TEMP/dedupit-btrfs"
           trap 'umount "$RUNNER_TEMP/dedupit-btrfs"' EXIT
           chown "$(id -u):$(id -g)" "$RUNNER_TEMP/dedupit-btrfs"
+          # Discovery observes the whole subvolume. Serialize filesystem changes
+          # as in the nested QEMU suite so tests cannot alter each other's cursors.
+          export RUST_TEST_THREADS=1
           TMPDIR="$RUNNER_TEMP/dedupit-btrfs" cargo test --locked --all-targets -- --nocapture
